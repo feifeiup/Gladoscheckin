@@ -1,117 +1,63 @@
-# Glados自动签到
+# GLaDOS 手动签到提醒
 
-## 食用方式：
+GitHub Actions 定期读取 [China Network Insight](https://glados.space/console/network)，通过 [Server酱 Max](https://max.ft07.com/) 提醒你打开官网手动签到。无需电脑常开、浏览器进程、ChatGPT 或自建服务器。
 
-### 注册一个GLaDOS的账号([注册地址](https://glados.space/landing/0A58E-NV28S-6U3QV-33VMG))
+**默认关闭。** 唯一的工作流是 [GLaDOS Insight](.github/workflows/insight.yml)。它只向 GLaDOS 发送一次只读指数 GET，不查询个人签到记录，不提交签到、兑换、验证或登录请求。旧版 `checkin.py` 留作历史参考，运行它可能签到和兑换，请勿用于本系统。不要重跑旧版 Actions。
 
-#### 我的邀请码：([0A58E-NV28S-6U3QV-33VMG](https://0a58e-nv28s-6u3qv-33vmg.glados.space))
+## 启用
 
-### **Fork**本仓库
+1. 在手机绑定 Max，允许系统通知。在 [Max 控制台](https://max.ft07.com/) 取得一个单独的新版 Key。迁移过 SC3 的用户也请用 Max 原生 Key。
+2. 在浏览器正常登录 `glados.space`，打开[指数页](https://glados.space/console/network)。在开发者工具 Network 中刷新一次，找到成功的 `GET /api/user/network-insight`，从同一个请求的 Request Headers 取下面两项。遇到验证请自行在官网完成，无法正常访问时停止。
+3. 在仓库 **Settings → Secrets and variables → Actions → Secrets** 建立三个 Repository secrets。不要发到聊天、Issue、工作流输入、日志或普通 Variables 中。
 
-![图片加载失败](imgs/1.png)
+| Secret | 填写内容 |
+| --- | --- |
+| `GLADOS_MONITOR_COOKIE` | 同一账号的 Cookie，仅需 `gld:sess` 和 `gld:sess.sig` 两个键值对，用分号分隔 |
+| `GLADOS_MONITOR_UA` | 同一请求完整的 User-Agent 值 |
+| `SERVERCHAN_MAX_SENDKEY` | Max 控制台的 `scx-` 开头 Key |
 
-### 添加**secret**
+4. 在 **Actions → GLaDOS Insight → Run workflow** 选择默认分支和 **setup**。它会尝试读取一次指数、保存历史并检查 Key 格式，不发送推送。确认采集显示 `ok`，下载 `insight-history` 核对 CSV 最后一行和网页。Key 格式正确不能证明服务器接受或手机送达。
+5. 确认无误后，在 **Settings → Secrets and variables → Actions → Variables** 添加 **`GLADOS_INSIGHT_ENABLED=true`**。可等待定时任务，也可选择 **monitor** 立即按同一套策略运行一次。首次提醒请在 Max 控制台和手机分别核对投递。删除此变量或改为 `false` 可停用后续监测，正在执行的任务需单独取消。
 
-1. 跳转至自己的仓库的`Settings`->`Secrets and variables`->`Action`
+仅在默认分支工作，禁用时定时任务显示跳过，手动 setup 仍可运行。请使用 Run workflow 新建运行，Re-run 不执行监测。旧版 Secrets 不会自动复用。Cookie 具有账号权限，请仅在自己控制的仓库使用，审查能修改工作流的人及代码。旧自动签到不再使用的凭据建议自行撤销或清理。
 
-2. 添加1个`repository secret`，命名为`GLADOS_COOKIES`，其值对应GLaDOS账号的cookie值中的有效部分（获取方式如下）
+## 何时提醒
 
-- 打开 https://glados.cloud，退出后重新登录，再进入签到页面按 `F12`。
+2026-12-16 在登录后的[官网 Cable Bonus 卡片](https://glados.space/console/network)核对了全部六档。每次读取都要求 `data.ready`、整数 `data.current.score` 及 `data.tiers` 的标签和分值匹配。实际积分由手动签到时的官网结算决定。
 
-- 切换到`Network`页面下，刷新
+| 指数 | < 90 | 90–94 | 95–99 | 100–109 | 110–130 | > 130 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cable Bonus | +9 | +7 | +5 | +3 | +2 | +1 |
 
-![图片加载失败](imgs/2.png)
+按北京时间每天 07:17 至 23:47，每小时第 17、47 分计划采样，共 34 次。以实际运行时间判断，当天第一次满足条件时通知，之后继续采集。初始策略可以在 [insight.py](insight.py) 的 `WINDOWS` 调整，采样时段另见工作流的 UTC cron。
 
-- 找到成功的 `/api/user/status` 请求，在 `Request Headers` 下复制完整 `Cookie` 值；同时复制该请求的 `User-Agent`，保存到仓库 Secret `GLADOS_USER_AGENT`（也支持同名 Repository Variable，Secret 优先）。不要只复制旧的 `koa:sess`。
+| 北京时间 | 触发条件 |
+| --- | --- |
+| 07:00–13:59 | 指数 < 90，预计 +9 |
+| 14:00–17:59 | 指数 < 95，预计至少 +7 |
+| 18:00–20:59 | 指数 < 100，预计至少 +5 |
+| 21:00–23:59 | 当天仍未提醒则兜底，指数不可用时也提醒 |
 
-  > 参考格式：gld:sess=你的会话值; gld:sess.sig=你的签名值;
-  > 必须同时包含这两项。完整 Cookie 中的其他项可以保留；也支持带 `Cookie:` 前缀的值。
-  > Cookie 和 User-Agent 必须来自同一次登录的浏览器。不要把真实 Cookie 发到聊天、Issue 或日志中。
+每日去重按北京时间自然日计算。系统不知道你是否已手动签到，已签请忽略。多个晚间时段可覆盖个别调度延迟，无法保证一定送达。[GitHub 调度说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)提示任务可能延迟或被丢弃，公开仓库 60 天没有活动可能停用定时工作流。建议每月查看运行记录、下载最新数据并检查是否需重新启用。不会为保活自动写仓库。
 
-![图片加载失败](imgs/3.png)
+## 历史和策略复盘
 
-- 多账号请在 `GLADOS_COOKIES` 中添加多个 Cookie，中间使用 `&` 连接。（例如：`c1&c2&c3...`）。当前所有账号共用 `GLADOS_USER_AGENT`，请用同一种浏览器版本重新登录获取会话。
+工作流串行运行，使用只读 `GITHUB_TOKEN` 恢复同仓库默认分支的最新快照。每次产物 `insight-history` 含滚动 365 天的 `history.csv`，如有推送优先下载该次的 `insight-final`。每份快照保留 30 天（受仓库设置限制），持续运行时自动带入上一份数据。长时间停用前请先下载。不要删除最近运行或产物，否则可能丢失记录或当天去重状态。没有任何可用快照时，只有手动 setup 能重新初始化。
 
-3. 配置积分兑换策略（非必须）
-
-- 添加1个`repository secret`，命名为`GLADOS_EXCHANGE_PLAN`，配置自动兑换积分策略：
-
-| 值 | 积分要求 | 兑换天数 |
-|---|---------|---------|
-| `plan100` | 100 积分 | 10 天 |
-| `plan200` | 200 积分 | 30 天 |
-| `plan500` | 500 积分 | 100 天 (默认) |
-
-> 不配置时默认为 `plan500`，即积分达到 500 时自动兑换 100 天
-
-4. 手机推送（非必须）
-
-- 默认使用 **Server酱³ 安卓/iOS App** 接收通知：
-  1. 在手机打开 [官方下载页](https://sc3.ft07.com/client) 安装 App。
-  2. 在 [SendKey 页面](https://sc3.ft07.com/sendkey) 登录并获取新 SendKey，按 App 提示绑定同一个 Key。
-  3. 在 GitHub `Settings → Secrets and variables → Actions` 新增 Secret `SERVERCHAN_SENDKEY`，值填完整的新 SendKey（格式为 `sctp<数字>t<令牌>`）。不要把真实 Key 提交到仓库或发送到聊天。
-  4. 允许 App 通知；若手机不支持官网列出的厂商通道，按官网说明维持 App 后台运行。
-  5. 在 Actions 手动运行一次，并同时核对手机 App 消息列表与通知提醒。
-
-Server酱³ 与 Server酱Turbo 的账号、Key 不通用；旧 `SENDKEY` 不会自动复用。费用与额度请以官网和账号页面为准，签到摘要不调用 AI 功能。
-
-未配置 `SERVERCHAN_SENDKEY` 时，签到仍运行，日志明确提示跳过手机通知；配置后，HTTP 错误、API 拒绝或解析错误都会让工作流失败。服务端接受消息不等于手机已经收到，最终以 App 为准。
-
-需要保留 PushDeer 的其他用户，可设置 Repository Variable `GLADOS_PUSH_PROVIDER=pushdeer`，并配置 Secret `PUSHDEER_SENDKEY`。官方 Android PushDeer 已停用，安卓用户应使用默认的 Server酱³。来源：[PushDeer 官方说明](https://github.com/easychen/pushdeer)、[Server酱³ 官方 FAQ](https://sc3.ft07.com/doc)。
-
-### **star**自己的仓库
-
-![图片加载失败](imgs/4.png)
-
-## 文件结构
-
-```shell
-│  checkin.py	# 签到脚本
-│
-├─.github
-│  └─workflows
-│          gladosCheck.yml	# Actions 配置文件
-```
-
-## 更新日志
-
-- **2026-10**：适配新版 `gld:sess` 签名会话、可配置的 User-Agent 和新版签到结果；认证失败立即停止该账户的后续请求；查询失败不再当作零积分；失败返回非零退出码；请求增加超时并避免输出原始响应或异常中的敏感信息。
-- **2026-10**：手机通知默认切换到 Server酱³ App；校验服务端返回值；PushDeer 返回 `False` 时不再误报成功；新推送请求有超时且不自动重试。
-- **2026-01**: 重构代码，添加log输出方便定位，支持新版网址，支持配置积分兑换策略。
-
-## “没有权限”排查
-
-GitHub 仓库访问权限与 GLaDOS 登录权限是两回事。接口返回“没有权限”通常需要更新登录会话，修改代码无法恢复已失效的 Cookie。
-
-1. 按上述步骤重新登录 `glados.cloud`，复制包含 `gld:sess` 和 `gld:sess.sig` 的完整 Cookie 与对应 User-Agent。
-2. 在仓库 `Settings → Secrets and variables → Actions` 更新 `GLADOS_COOKIES`，添加或更新 `GLADOS_USER_AGENT`；不要修改 `PUSHDEER_SENDKEY` 或兑换计划来解决认证问题。
-3. 在 `Actions → auto check → Run workflow` 选择 `master` 手动运行一次。成功签到或重复签到均为正常结果。
-4. 如果提示 `device-mismatch`，重新登录并同步更新这两项；不要重复使用旧会话重跑。若同步更新后仍被拒绝，需要在官网处理登录/设备校验，脚本不能保证通过服务端认证策略。
-
-新版会话变化及维护者的实际验证见 [2026-09 会话与设备校验修复记录](https://github.com/lankerr/2026-glados-checkin/pull/18)。当前官方前端也处理 `code=4`、`reason=device-mismatch` 的响应。
-
-## Cookie 换发检测
-
-现有签到、状态、积分和兑换请求返回后，日志会显示 `Cookie检测[签到]` 等脱敏记录：
-
-- 响应是否包含 `Set-Cookie`，是否观察到下发 `gld:sess` / `gld:sess.sig`。
-- 下发值相对本次请求是变化、未变化、新增，还是清除/空值。
-- `Max-Age` 秒数和规范化后的 UTC 到期时间；未提供或无效时明确标注。
-
-检测只读取现有响应，不增加 HTTP 请求、签到次数或重试，不打印 Cookie 值、哈希、完整响应头或原始异常，也不保存或应用新 Cookie、不更新 GitHub Secrets。检测异常不改变原有签到结果。
-
-`未观察到下发` 只描述本次响应，不代表服务端没有延长会话，也不证明永远不会换发。HTTP 拒绝时的清除 Cookie 不属于续期；值变化也不单独证明有效期延长。只有后续实测确认会话换发及有效期变化，才能评估自动保存是否有用。本次检测尚未实现自动续期。
-
-## 本地验证
+CSV 仅记录北京时间、指数、预计加分、来源状态、策略决策和推送状态。**公开仓库的产物和日志可被他人查看**，其中可推断提醒时间。不会上传原始响应、账号、Cookie、Key、回执 ID 或浏览器配置。下载解压后可在本地按小时比较有效样本、最低指数、平均加分、+9 和至少 +7 的占比，缺失数据不参与计算。
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install requests pypushdeer
-.venv\Scripts\python.exe -m unittest discover -s tests -v
+.venv\Scripts\python.exe monitor.py report "解压目录\history.csv"
+.venv\Scripts\python.exe -m unittest discover -s tests -p "test_insight*.py"
 ```
 
-测试使用模拟接口响应，不签到、不兑换、不发送推送。实际运行 `checkin.py` 会使用环境变量中的凭据签到，并按原配置自动兑换、推送。
+监测和以上离线测试只用 Python 标准库。Actions 使用 Ubuntu 自带 Python 3 和 GitHub CLI。按 31 天估计每月约 1,054 次计划运行，正常每日最多一条 Max 消息。[公开仓库标准运行器](https://docs.github.com/en/billing/concepts/product-billing/github-actions)目前免费，产物存储、私有仓库计算和 Max 配额请按账户核对。
 
-## 声明
+## 故障与去重
 
-本项目不保证稳定运行与更新, 因GitHub相关规定可能会删库, 请注意备份
+- `config`、`denied`、`limited`、`invalid`、`rules` 会暂停后续 GLaDOS 请求。按顺序分别检查会话配置、正常登录/设备校验、限频、返回格式及规则变化。排除原因后手动运行 setup，限频期间请等待官网允许访问。不会切域名、重试验证、自动刷新会话或绕过限制。暂停期间保留晚间兜底。
+- `unavailable` 表示临时网络错误、服务器错误或尚无数据，本次不重试。首个异常会令任务报错，后续相同状态会继续记录。历史读取、校验或预存失败时不发消息，避免因丢失去重状态而误发。
+- 发送前先保存 `pending`。只有 [Max 原生接口](https://doc.max.ft07.com/api/send/) 返回 HTTP 200 和匹配的消息 ID 才记录 `accepted`，表示服务端受理。超时、回执异常为 `unknown`。发送阶段中断可能只留下 `pending`。这三种状态当天都不再尝试，包括兜底。回执不明时请查看 Max 投递记录并手动确认签到。
+- `rejected` 表示明确拒绝或 Key 格式错误，后续推送暂停为 `blocked`。排除 Key、权限或限频问题后运行 setup，再按需运行 monitor。超过 5 分钟或跨日的预留标为 `expired`，不发送过期消息。
+- 工作流停用、产物不可用、Max 故障或手机拦截时，晚间兜底也可能失效。若当天没收到提醒，请直接[打开官网签到](https://glados.space/console/checkin)。

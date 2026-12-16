@@ -1,0 +1,95 @@
+name: GLaDOS Insight
+
+on:
+  schedule:
+    # UTC 23:17–15:47 → 北京时间 07:17–23:47
+    - cron: '17,47 0-15,23 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: setup 初始化或解除暂停（仅采样），monitor 按当天策略运行
+        type: choice
+        required: true
+        default: setup
+        options:
+          - setup
+          - monitor
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: glados-insight
+  cancel-in-progress: false
+
+jobs:
+  insight:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      github.run_attempt == 1 &&
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'setup') ||
+       vars.GLADOS_INSIGHT_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      MODE: ${{ inputs.mode || 'monitor' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Offline checks
+        run: python3 -m unittest discover -s tests -p 'test_insight*.py'
+      - name: Find previous snapshot
+        id: previous
+        run: python3 monitor.py locate
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Restore history and daily lock
+        if: steps.previous.outputs.run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ${{ steps.previous.outputs.name }}
+          run-id: ${{ steps.previous.outputs.run }}
+          github-token: ${{ github.token }}
+          path: monitor-data
+      - name: Read China Network Insight
+        id: sample
+        run: python3 monitor.py sample
+        env:
+          PREVIOUS_RUN: ${{ steps.previous.outputs.run }}
+          GLADOS_MONITOR_COOKIE: ${{ secrets.GLADOS_MONITOR_COOKIE }}
+          GLADOS_MONITOR_UA: ${{ secrets.GLADOS_MONITOR_UA }}
+      - name: Persist observation and reserve any notification before delivery
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: insight-history
+          path: monitor-data/history.csv
+          retention-days: 30
+          if-no-files-found: error
+      - name: Validate Max key format only
+        if: env.MODE == 'setup'
+        env:
+          SERVERCHAN_MAX_SENDKEY: ${{ secrets.SERVERCHAN_MAX_SENDKEY }}
+        run: python3 monitor.py key
+      - name: Send manual check-in reminder
+        id: delivery
+        if: env.MODE == 'monitor' && steps.sample.outputs.send == '1'
+        env:
+          SERVERCHAN_MAX_SENDKEY: ${{ secrets.SERVERCHAN_MAX_SENDKEY }}
+        run: python3 monitor.py send
+      - name: Persist Max result even after rejection
+        if: >-
+          !cancelled() && (steps.delivery.outcome == 'success' ||
+          steps.delivery.outcome == 'failure')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: insight-final
+          path: monitor-data/history.csv
+          retention-days: 30
+          if-no-files-found: error
+      - name: Report new source failure
+        if: steps.sample.outputs.new_error == '1'
+        run: |
+          echo "::error::指数采集异常，请查看采集状态和 README。"
+          exit 1
