@@ -105,6 +105,44 @@ class InsightTests(unittest.TestCase):
 
 
 class ScheduleTests(unittest.TestCase):
+    def test_external_slot_accepts_window_and_skips_duplicates(self):
+        slot = str(int(NOW.timestamp()))
+        now = NOW + timedelta(minutes=5)
+        sample = {"beijing": (NOW + timedelta(seconds=1)).isoformat(), "decision": "wait"}
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(monitor.should_sample_slot(slot, now, []))
+            self.assertTrue(monitor.should_sample_slot(slot, now, [dict(sample, decision="setup")]))
+            self.assertFalse(monitor.should_sample_slot(slot, now, [sample]))
+            self.assertFalse(monitor.should_sample_slot(slot, NOW - timedelta(seconds=1), []))
+            self.assertFalse(monitor.should_sample_slot(slot, NOW + timedelta(minutes=30), []))
+            next_slot = NOW + timedelta(minutes=30)
+            self.assertTrue(monitor.should_sample_slot(str(int(next_slot.timestamp())),
+                                                      next_slot, [sample]))
+
+    def test_external_slot_rejects_invalid_time_before_fetch(self):
+        for slot in ("not a timestamp", str(int(NOW.replace(hour=6).timestamp())),
+                     str(int(NOW.replace(minute=0).timestamp()))):
+            with self.subTest(slot=slot), self.assertRaises(ValueError):
+                monitor.should_sample_slot(slot, NOW, [])
+
+    @patch("monitor.observe")
+    def test_duplicate_dispatch_does_not_sample_or_write_history(self, observe):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "history.csv"
+            out = path.with_suffix(".out")
+            env = {"MODE": "monitor", "PREVIOUS_RUN": "1", "GITHUB_OUTPUT": str(out),
+                   "CRON_SLOT": str(int(NOW.timestamp()))}
+            row = {"beijing": NOW.isoformat(), "index": "120", "bonus": "2",
+                   "source": "ok", "decision": "wait", "delivery": "none"}
+            monitor.save([row], path)
+            with patch.dict(os.environ, env), patch.object(monitor, "HISTORY", path), \
+                    patch("monitor.datetime", wraps=datetime) as clock, redirect_stdout(io.StringIO()):
+                clock.now.return_value = NOW
+                monitor.sample()
+            observe.assert_not_called()
+            self.assertEqual(monitor.read_history(path), [row])
+            self.assertFalse(out.exists())
+
     def test_windows(self):
         for hour, score, expected in [
             (6, 80, "wait"), (7, 89, "target"), (13, 90, "wait"),

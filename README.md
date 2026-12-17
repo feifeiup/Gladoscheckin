@@ -40,6 +40,26 @@ GitHub Actions 定期读取 [China Network Insight](https://glados.space/console
 
 每日去重按北京时间自然日计算。系统不知道你是否已手动签到，已签请忽略。多个晚间时段可覆盖个别调度延迟，无法保证一定送达。[GitHub 调度说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)提示任务可能延迟或被丢弃，公开仓库 60 天没有活动可能停用定时工作流。建议每月查看运行记录、下载最新数据并检查是否需重新启用。不会为保活自动写仓库。
 
+## 用 Cloudflare Cron 触发
+
+GitHub 原生定时运行长期缺失或延迟时，可由 [Cloudflare Workers Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/) 按原时间表触发同一个 Actions 工作流。Worker 仅调用 [GitHub workflow dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event)。GLaDOS 登录凭证、Max Key、采样和推送仍留在 GitHub Actions。Worker 不开设公网 HTTP 入口。
+
+1. 将含此切换逻辑的版本发布到默认分支。核对 [Worker 配置](scheduler/wrangler.toml) 的仓库和分支。此时 GitHub 原来的定时任务仍可用。
+2. 在 GitHub 创建 fine-grained PAT，选择你的账号和这一个仓库，授予 **Actions → Read and write** 权限。按需要设置到期日。该权限覆盖这个仓库的 Actions，GitHub 目前没有针对单个工作流的 PAT 权限。
+3. 登录 Wrangler 并确认 Cloudflare 目标账号。部署 Worker 后，把 PAT 交给 `secret put` 的交互提示。Cron 配置最长可能需要 15 分钟传播。不要将 PAT 写进配置文件或命令行参数。
+
+   ```powershell
+   npx --yes wrangler@4.175.0 login
+   npx --yes wrangler@4.175.0 whoami
+   npx --yes wrangler@4.175.0 deploy --config scheduler/wrangler.toml
+   npx --yes wrangler@4.175.0 secret put GITHUB_DISPATCH_TOKEN --config scheduler/wrangler.toml
+   ```
+
+4. 在 Worker 日志看到 `GitHub dispatch accepted` 和 GitHub 运行 ID 后，在仓库 Variables 设置 `GLADOS_INSIGHT_TRIGGER=cloudflare`，并保留 `GLADOS_INSIGHT_ENABLED=true`。切换前，外部任务只验证 API 能创建运行，采集任务会显示跳过。切换后，GitHub 原生定时任务会跳过采集。手动 `setup` 或 `monitor` 仍可使用，留空 `cron_slot` 即可。
+5. 对照 Worker 的计划时点、Actions 采集日志中的延迟和最新历史 CSV，复核当天连续的半小时采样。工作流会跳过已过期或已有采样的时点，避免补抓已经过去的指数或在切换时重复采集。GitHub 托管运行器仍可能排队。
+
+需要切回时，删除变量 `GLADOS_INSIGHT_TRIGGER`，再在 Cloudflare 停用该 Worker 的 Cron Trigger。Worker 返回 GitHub 401 或 403 时检查 PAT 到期日及权限，配置修复后由下次定时触发接续。
+
 ## 历史和策略复盘
 
 工作流串行运行，使用只读 `GITHUB_TOKEN` 恢复同仓库默认分支的最新快照。每次产物 `insight-history` 含滚动 365 天的 `history.csv`，如有推送优先下载该次的 `insight-final`。每份快照保留 30 天（受仓库设置限制），持续运行时自动带入上一份数据。长时间停用前请先下载。不要删除最近运行或产物，否则可能丢失记录或当天去重状态。没有任何可用快照时，只有手动 setup 能重新初始化。

@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta
@@ -109,6 +110,24 @@ def prepare(rows, at, setup):
     return rows
 
 
+def should_sample_slot(raw_slot, now, rows):
+    """Accept a current Cron slot once, using the actual timestamps in history."""
+    if not re.fullmatch(r"[0-9]{10}", raw_slot):
+        raise ValueError("invalid cron slot")
+    slot = datetime.fromtimestamp(int(raw_slot), BEIJING)
+    if not (7 <= slot.hour <= 23 and slot.minute in (17, 47) and slot.second == 0):
+        raise ValueError("invalid cron slot")
+    timestamp = slot.isoformat(timespec="seconds")
+    if not timedelta(0) <= now - slot < timedelta(minutes=30):
+        print(f"计划时点 {timestamp} 已过期或尚未到达，跳过采集。")
+        return False
+    if any(timestamp <= row["beijing"] and row["decision"] != "setup" for row in rows):
+        print(f"计划时点 {timestamp} 已采集，跳过重复触发。")
+        return False
+    print(f"计划时点 {timestamp}，采集延迟 {int((now - slot).total_seconds())} 秒。")
+    return True
+
+
 def sample():
     setup = os.environ["MODE"] == "setup"
     if os.environ.get("PREVIOUS_RUN"):
@@ -117,10 +136,15 @@ def sample():
         rows = []
     else:
         raise ValueError("setup required")
-    rows = prepare(rows, datetime.now(BEIJING), setup)
+    now = datetime.now(BEIJING)
+    raw_slot = os.getenv("CRON_SLOT")
+    if raw_slot and not should_sample_slot(raw_slot, now, rows):
+        return
+    rows = prepare(rows, now, setup)
     save(rows, HISTORY)
     current = rows[-1]
     print(f"采集 {current['source']}，决策 {current['decision']}，通知 {current['delivery']}")
+    output("saved", 1)
     output("send", int(current["delivery"] == "pending"))
     output("new_error", int(current["source"] != "ok" and
                             (setup or len(rows) < 2 or current["source"] != rows[-2]["source"])))

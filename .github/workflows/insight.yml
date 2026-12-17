@@ -14,22 +14,28 @@ on:
         options:
           - setup
           - monitor
+      cron_slot:
+        description: 由外部调度器填写的计划时间（Unix 秒）。手动运行请留空
+        type: string
+        default: ''
 
 permissions:
   contents: read
   actions: read
-
-concurrency:
-  group: glados-insight
-  cancel-in-progress: false
 
 jobs:
   insight:
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       github.run_attempt == 1 &&
-      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'setup') ||
-       vars.GLADOS_INSIGHT_ENABLED == 'true')
+      ((github.event_name == 'workflow_dispatch' && inputs.mode == 'setup' && inputs.cron_slot == '') ||
+       (vars.GLADOS_INSIGHT_ENABLED == 'true' &&
+        ((github.event_name == 'schedule' && vars.GLADOS_INSIGHT_TRIGGER != 'cloudflare') ||
+         (github.event_name == 'workflow_dispatch' && inputs.mode == 'monitor' &&
+          (inputs.cron_slot == '' || vars.GLADOS_INSIGHT_TRIGGER == 'cloudflare')))))
+    concurrency:
+      group: glados-insight
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
@@ -58,9 +64,11 @@ jobs:
         run: python3 monitor.py sample
         env:
           PREVIOUS_RUN: ${{ steps.previous.outputs.run }}
+          CRON_SLOT: ${{ inputs.cron_slot }}
           GLADOS_MONITOR_COOKIE: ${{ secrets.GLADOS_MONITOR_COOKIE }}
           GLADOS_MONITOR_UA: ${{ secrets.GLADOS_MONITOR_UA }}
       - name: Persist observation and reserve any notification before delivery
+        if: steps.sample.outputs.saved == '1'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: insight-history

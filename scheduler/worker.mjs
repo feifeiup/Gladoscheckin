@@ -1,0 +1,58 @@
+const MAX_AGE_MS = 30 * 60 * 1000;
+
+function workflowEndpoint(repository) {
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? "")) {
+    throw new Error("Invalid GitHub repository");
+  }
+  return `https://api.github.com/repos/${repository}/actions/workflows/insight.yml/dispatches`;
+}
+
+export default {
+  async scheduled(controller, env) {
+    const slot = new Date(controller.scheduledTime);
+    const minute = slot.getUTCMinutes();
+    const hour = slot.getUTCHours();
+    if (![17, 47].includes(minute) || (hour >= 16 && hour < 23) ||
+        slot.getUTCSeconds() !== 0 || slot.getUTCMilliseconds() !== 0) {
+      throw new Error("Invalid scheduled time");
+    }
+    const age = Date.now() - controller.scheduledTime;
+    if (age < 0 || age >= MAX_AGE_MS) {
+      console.warn("Scheduled time outside the current sampling window", slot.toISOString());
+      return;
+    }
+    if (!env.GITHUB_DISPATCH_TOKEN || !env.GITHUB_REF) {
+      throw new Error("Missing GitHub dispatch configuration");
+    }
+    const endpoint = workflowEndpoint(env.GITHUB_REPOSITORY);
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          Accept: "application/vnd.github+json",
+          Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
+          "Content-Type": "application/json",
+          "User-Agent": "glados-insight-scheduler",
+          "X-GitHub-Api-Version": "2026-03-10",
+        },
+        body: JSON.stringify({
+          ref: env.GITHUB_REF,
+          inputs: { mode: "monitor", cron_slot: String(controller.scheduledTime / 1000) },
+        }),
+        redirect: "error",
+        signal: AbortSignal.timeout(12000),
+      });
+    } catch {
+      throw new Error("GitHub dispatch response unavailable");
+    }
+    if (response.status !== 200) {
+      throw new Error(`GitHub dispatch returned HTTP ${response.status}`);
+    }
+    const data = await response.json().catch(() => null);
+    if (!Number.isSafeInteger(data?.workflow_run_id) || data.workflow_run_id <= 0) {
+      throw new Error("GitHub dispatch response missing run ID");
+    }
+    console.info("GitHub dispatch accepted", slot.toISOString(), data.workflow_run_id);
+  },
+};

@@ -3,3 +3,5 @@ __pycache__/
 *.py[cod]
 .env
 monitor-data/
+.dev.vars*
+.wrangler/
