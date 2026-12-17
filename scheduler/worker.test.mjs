@@ -31,11 +31,27 @@ test("invalid, stale and unconfigured events never dispatch", async (t) => {
   const request = t.mock.method(globalThis, "fetch");
   const previousSlot = { scheduledTime: controller.scheduledTime - 30 * 60 * 1000 };
   await worker.scheduled(previousSlot, env);
-  await assert.rejects(worker.scheduled({ scheduledTime: controller.scheduledTime + 1000 }, env),
+  await assert.rejects(worker.scheduled({ scheduledTime: NaN }, env),
+                       /Invalid scheduled time/);
+  await assert.rejects(worker.scheduled({ scheduledTime: Date.parse("2026-12-17T16:17:00Z") }, env),
                        /Invalid scheduled time/);
   await assert.rejects(worker.scheduled(controller, { ...env, GITHUB_DISPATCH_TOKEN: "" }),
                        /Missing GitHub dispatch configuration/);
   assert.equal(request.mock.callCount(), 0);
+});
+
+test("normalizes the production timestamp in seconds and delayed milliseconds", async (t) => {
+  const slot = Date.parse("2026-12-17T05:17:00Z");
+  const observed = 1_797_484_638;
+  const delayed = slot + 74_172;
+  t.mock.method(Date, "now", () => delayed + 1000);
+  const request = t.mock.method(globalThis, "fetch", async (_url, options) => {
+    assert.equal(JSON.parse(options.body).inputs.cron_slot, String(slot / 1000));
+    return Response.json({ workflow_run_id: 456 });
+  });
+  await worker.scheduled({ scheduledTime: observed }, env);
+  await worker.scheduled({ scheduledTime: delayed }, env);
+  assert.equal(request.mock.callCount(), 2);
 });
 
 test("refusal or unknown response does not leak the token or retry", async (t) => {

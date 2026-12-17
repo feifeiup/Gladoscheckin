@@ -1,4 +1,21 @@
 const MAX_AGE_MS = 30 * 60 * 1000;
+const SLOT_OFFSET_MS = 17 * 60 * 1000;
+
+function scheduledSlot(rawTime) {
+  if (!Number.isSafeInteger(rawTime) || rawTime <= 0) {
+    throw new Error("Invalid scheduled time");
+  }
+  // Cloudflare documents milliseconds. Its production event log also shows
+  // second-resolution values. Either can include an offset from the cron minute.
+  const scheduledMs = rawTime < 10_000_000_000 ? rawTime * 1000 : rawTime;
+  const minuteBoundary = Math.floor((scheduledMs - SLOT_OFFSET_MS) / MAX_AGE_MS);
+  const slot = new Date(minuteBoundary * MAX_AGE_MS + SLOT_OFFSET_MS);
+  const hour = slot.getUTCHours();
+  if (!Number.isFinite(hour) || (hour >= 16 && hour < 23)) {
+    throw new Error("Invalid scheduled time");
+  }
+  return slot;
+}
 
 function workflowEndpoint(repository) {
   if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(repository ?? "")) {
@@ -9,14 +26,8 @@ function workflowEndpoint(repository) {
 
 export default {
   async scheduled(controller, env) {
-    const slot = new Date(controller.scheduledTime);
-    const minute = slot.getUTCMinutes();
-    const hour = slot.getUTCHours();
-    if (![17, 47].includes(minute) || (hour >= 16 && hour < 23) ||
-        slot.getUTCSeconds() !== 0 || slot.getUTCMilliseconds() !== 0) {
-      throw new Error("Invalid scheduled time");
-    }
-    const age = Date.now() - controller.scheduledTime;
+    const slot = scheduledSlot(controller.scheduledTime);
+    const age = Date.now() - slot.getTime();
     if (age < 0 || age >= MAX_AGE_MS) {
       console.warn("Scheduled time outside the current sampling window", slot.toISOString());
       return;
@@ -38,7 +49,7 @@ export default {
         },
         body: JSON.stringify({
           ref: env.GITHUB_REF,
-          inputs: { mode: "monitor", cron_slot: String(controller.scheduledTime / 1000) },
+          inputs: { mode: "monitor", cron_slot: String(slot.getTime() / 1000) },
         }),
         redirect: "error",
         signal: AbortSignal.timeout(12000),
