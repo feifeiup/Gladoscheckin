@@ -15,7 +15,7 @@ test("dispatches the exact slot once and accepts the run ID", async (t) => {
     assert.equal(url, "https://api.github.com/repos/owner/repo/actions/workflows/insight.yml/dispatches");
     assert.equal(options.method, "POST");
     assert.equal(options.headers.Authorization, "Bearer placeholder");
-    assert.equal(options.redirect, "error");
+    assert.equal(options.redirect, "manual");
     assert.deepEqual(JSON.parse(options.body), {
       ref: "master",
       inputs: { mode: "monitor", cron_slot: String(controller.scheduledTime / 1000) },
@@ -64,5 +64,7 @@ test("refusal or unknown response does not leak the token or retry", async (t) =
   await assert.rejects(worker.scheduled(controller, env), /^Error: GitHub dispatch response unavailable$/);
   request.mock.mockImplementationOnce(async () => Response.json({}));
   await assert.rejects(worker.scheduled(controller, env), /^Error: GitHub dispatch response missing run ID$/);
-  assert.equal(request.mock.callCount(), 3);
+  request.mock.mockImplementationOnce(async () => Response.redirect("https://example.org/"));
+  await assert.rejects(worker.scheduled(controller, env), /^Error: GitHub dispatch returned HTTP 302$/);
+  assert.equal(request.mock.callCount(), 4);
 });

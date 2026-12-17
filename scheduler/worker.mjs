@@ -51,7 +51,9 @@ export default {
           ref: env.GITHUB_REF,
           inputs: { mode: "monitor", cron_slot: String(slot.getTime() / 1000) },
         }),
-        redirect: "error",
+        // Workers supports manual redirects on all compatibility dates.
+        // A redirect reaches the status check below and is never followed.
+        redirect: "manual",
         signal: AbortSignal.timeout(12000),
       });
     } catch {
