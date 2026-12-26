@@ -91,7 +91,7 @@ def prepare(rows, at, setup):
         print("指数采集已暂停，检查后手动运行 setup。")
     else:
         source, score = observe()
-    triggered = reason(at.hour, score)
+    triggered = reason(at.hour, score, at.minute)
     delivery = "none"
     if setup:
         triggered = "setup"

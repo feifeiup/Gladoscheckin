@@ -143,14 +143,36 @@ class ScheduleTests(unittest.TestCase):
             self.assertEqual(monitor.read_history(path), [row])
             self.assertFalse(out.exists())
 
+    @patch.dict(os.environ, {"GITHUB_REPOSITORY": "feifeiup/Gladoscheckin"})
+    @patch("insight.request", return_value=(200, {"pushid": "4", "message_id": "4"}))
+    def test_expiry_notice_shares_daily_send(self, request):
+        at = datetime(2027, 1, 9, 22, 47, tzinfo=insight.BEIJING)
+        self.assertFalse(insight.dispatch_notice(at - timedelta(days=1)))
+        self.assertFalse(insight.dispatch_notice(at + timedelta(days=8)))
+        self.assertEqual(insight.notify(KEY, at, None, "fallback"), "accepted")
+        request.assert_called_once()
+        self.assertIn("2027-01-16", request.call_args.args[-1]["short"])
+
+    @patch("monitor.observe", return_value=("ok", 105))
+    def test_evening_late_fallback_once(self, observe):
+        rows = []
+        for hour, minute in [(21, 17), (22, 17), (22, 47), (23, 17), (23, 47)]:
+            rows = monitor.prepare(rows, NOW.replace(hour=hour, minute=minute), False)
+        self.assertEqual([row["decision"] for row in rows],
+                         ["wait", "wait", "fallback", "duplicate", "duplicate"])
+
     def test_windows(self):
         for hour, score, expected in [
             (6, 80, "wait"), (7, 89, "target"), (13, 90, "wait"),
-            (14, 94, "target"), (17, 95, "wait"), (18, 99, "target"),
-            (20, 100, "wait"), (20, None, "wait"), (21, None, "fallback"),
+            (14, 94, "wait"), (17, 89, "target"), (18, 94, "target"),
+            (18, 95, "wait"), (21, 99, "target"), (21, 100, "wait"),
+            (20, 100, "wait"), (20, None, "wait"), (21, None, "wait"),
             (23, 140, "fallback"), (0, None, "wait"),
         ]:
             self.assertEqual(insight.reason(hour, score), expected)
+        self.assertEqual(insight.reason(22, 100, 29), "wait")
+        self.assertEqual(insight.reason(22, None, 30), "fallback")
+        self.assertEqual(insight.reason(22, 100, 47), "fallback")
 
     @patch("monitor.observe", return_value=("ok", 81))
     def test_pending_unknown_and_accepted_block_fallback_but_keep_history(self, observe):
@@ -158,7 +180,7 @@ class ScheduleTests(unittest.TestCase):
             rows = monitor.prepare([], NOW, False)
             self.assertEqual(rows[-1]["delivery"], "pending")
             rows[-1]["delivery"] = state
-            rows = monitor.prepare(rows, NOW.replace(hour=21), False)
+            rows = monitor.prepare(rows, NOW.replace(hour=22, minute=47), False)
             self.assertEqual(rows[-1]["decision"], "duplicate")
             rows = monitor.prepare(rows, NOW + timedelta(days=1), False)
             self.assertEqual(rows[-1]["delivery"], "pending")
@@ -167,7 +189,7 @@ class ScheduleTests(unittest.TestCase):
     @patch("monitor.observe", side_effect=[("denied", None), ("ok", 89)])
     def test_pause_until_manual_setup_with_independent_fallback(self, observe):
         rows = monitor.prepare([], NOW, False)
-        rows = monitor.prepare(rows, NOW.replace(hour=22), False)
+        rows = monitor.prepare(rows, NOW.replace(hour=22, minute=47), False)
         observe.assert_called_once()
         self.assertEqual(rows[-1]["delivery"], "pending")
         rows = monitor.prepare(rows, NOW.replace(hour=23), True)

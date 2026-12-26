@@ -5,14 +5,14 @@ import json
 import os
 import re
 from bisect import bisect_right
-from datetime import timedelta, timezone
+from datetime import date, timedelta, timezone
 
 BEIJING = timezone(timedelta(hours=8))
 BOUNDS = (90, 95, 100, 110, 131)
 POINTS = (9, 7, 5, 3, 2, 1)
 LABELS = ("<90", "90-94", "95-99", "100-109", "110-130", ">130")
-# (北京起始小时, 最低 Cable Bonus)，0 表示无需指数的兜底
-WINDOWS = ((7, 9), (14, 7), (18, 5), (21, 0))
+# (北京起始分钟（自零点起）, 最低 Cable Bonus)，0 表示无需指数的兜底
+WINDOWS = ((7 * 60, 9), (18 * 60, 7), (21 * 60, 5), (22 * 60 + 30, 0))
 PAUSE = {"config", "denied", "limited", "invalid", "rules"}
 NETWORK_PAGE = "https://glados.space/console/network"
 CHECKIN_PAGE = "https://glados.space/console/checkin"
@@ -22,9 +22,9 @@ def bonus(score):
     return POINTS[bisect_right(BOUNDS, score)]
 
 
-def reason(hour, score):
+def reason(hour, score, minute=0):
     for start, minimum in reversed(WINDOWS):
-        if hour >= start:
+        if hour * 60 + minute >= start:
             if minimum == 0:
                 return "fallback"
             if score is not None and bonus(score) >= minimum:
@@ -115,6 +115,19 @@ def max_host(key):
     return f"{match[1]}.max.ft07.com" if match else None
 
 
+# Update this non-secret date when rotating the Cloudflare dispatch token.
+DISPATCH_EXPIRY = date(2027, 1, 16)
+
+
+def dispatch_notice(at):
+    if os.getenv("GITHUB_REPOSITORY", "").lower() != "feifeiup/gladoscheckin":
+        return ""
+    days = (DISPATCH_EXPIRY - at.astimezone(BEIJING).date()).days
+    if 0 <= days <= 7:
+        return f"调度令牌预计 {DISPATCH_EXPIRY} 到期，请及时更新。"
+    return ""
+
+
 def notify(key, at, score, trigger):
     host = max_host(key)
     if not host:
@@ -123,6 +136,7 @@ def notify(key, at, score, trigger):
     detail = ("暂时无法获取指数，请直接查看官网。"
               if score is None else f"指数 {score}，预计 Cable Bonus +{bonus(score)} 分。")
     short = f"北京时间 {at:%H:%M}，{detail}请手动签到，已签可忽略。"
+    short += dispatch_notice(at)
     payload = {
         "title": title, "short": short,
         "desp": f"{short}\n\n[打开官网手动签到]({CHECKIN_PAGE}) · [查看实时指数]({NETWORK_PAGE})"
